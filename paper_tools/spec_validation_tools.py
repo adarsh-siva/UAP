@@ -25,6 +25,22 @@ def do_load_spec(state: ReproState, spec_path: str) -> dict:
 
 
 
+def _same_reading(state: ReproState, metric: str) -> list:
+    """Other metrics of the spec read with identical settings from the same log as `metric`."""
+    spec, mine = state.spec, state.spec.metrics[metric]
+    log = (state.data["reproduced"].get(state.key(metric)) or {}).get("log")
+
+    if not log:
+        return []
+
+    def how(m):
+        return (m.pattern, m.after, str(m.occurrence), m.file, m.command or spec.run_command)
+
+    return [name for name, m in spec.metrics.items()
+            if name != metric and how(m) == how(mine)
+            and (state.data["reproduced"].get(state.key(name)) or {}).get("log") == log]
+
+
 def do_validate_metric(state: ReproState, metric: str) -> dict:
     spec = state.spec
     if metric not in spec.metrics:
@@ -32,6 +48,13 @@ def do_validate_metric(state: ReproState, metric: str) -> dict:
     rep = state.data["reproduced"].get(state.key(metric))
     if rep is None:
         return {"status": "ERROR", "message": f"'{metric}' has not been reproduced yet - call reproduce_metric first"}
+    same = _same_reading(state, metric)
+    if same:
+        return {"status": "ERROR", "metric": metric, "message": (
+            f"'{metric}' is read with exactly the same settings (pattern, after, occurrence, file) from the same "
+            f"run log as {same}, so it is the same number, not a separate result. Each metric must come from "
+            "its own output line: run the step that produces it (e.g. the evaluation or defense script) and "
+            "point its pattern/after at that line with update_spec_metric.")}
     result = {"metric": metric, **compare(rep["value"], spec.metrics[metric])}
     state.data["validations"][state.key(metric)] = result
     state.save()
@@ -60,3 +83,4 @@ def make_tools(state: ReproState) -> list:
 
 
     return [load_paper_spec, validate_metric]
+
